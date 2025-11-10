@@ -1,0 +1,367 @@
+const mongoose = require('mongoose');const mongoose = require('mongoose');
+
+const organizerSchema = new mongoose.Schema({const organizerSchema = new mongoose.Schema({
+
+    organiserId: {    organiserId: {
+
+        type: String,        type: String,
+
+        required: true,        required: true,
+
+        unique: true,        unique: true,
+
+        default: () => `org_${Date.now()}`        default: () => `org_${Date.now()}`
+
+    },    },
+
+    name: {        try {
+
+        type: String,            await dynamoDBRaw.describeTable({ TableName: this.tableName }).promise();
+
+        required: [true, 'Name is required']            console.log(`Table ${this.tableName} already exists`);
+
+    },        } catch (error) {
+
+    email: {            if (error.code === 'ResourceNotFoundException') {
+
+        type: String,                console.log(`Creating table ${this.tableName}...`);
+
+        required: [true, 'Email is required'],                const params = {
+
+        unique: true,                    TableName: this.tableName,
+
+        lowercase: true                    KeySchema: [
+
+    },                        { AttributeName: 'organiserId', KeyType: 'HASH' }
+
+    phone: {                    ],
+
+        type: String,                    AttributeDefinitions: [
+
+        required: [true, 'Phone number is required']                        { AttributeName: 'organiserId', AttributeType: 'S' },
+
+    },                        { AttributeName: 'email', AttributeType: 'S' },
+
+    address: {                        { AttributeName: 'status', AttributeType: 'S' },
+
+        type: String,                        { AttributeName: 'joinDate', AttributeType: 'S' }
+
+        required: [true, 'Address is required']                    ],
+
+    },                    GlobalSecondaryIndexes: [
+
+    website: String,                        {
+
+    description: String,                            IndexName: 'EmailIndex',
+
+    contactPerson: {                            KeySchema: [
+
+        type: String,                                { AttributeName: 'email', KeyType: 'HASH' }
+
+        required: [true, 'Contact person is required']                            ],
+
+    },                            Projection: { ProjectionType: 'ALL' },
+
+    status: {                            ProvisionedThroughput: {
+
+        type: String,                                ReadCapacityUnits: 5,
+
+        enum: ['active', 'inactive', 'suspended'],                                WriteCapacityUnits: 5
+
+        default: 'active'                            }
+
+    },                        },
+
+    joinDate: {                        {
+
+        type: Date,                            IndexName: 'StatusIndex',
+
+        default: Date.now                            KeySchema: [
+
+    },                                { AttributeName: 'status', KeyType: 'HASH' },
+
+    lastActivity: {                                { AttributeName: 'joinDate', KeyType: 'RANGE' }
+
+        type: Date,                            ],
+
+        default: Date.now                            Projection: { ProjectionType: 'ALL' },
+
+    },                            ProvisionedThroughput: {
+
+    logo: String,                                ReadCapacityUnits: 5,
+
+    totalRevenue: {                                WriteCapacityUnits: 5
+
+        type: Number,                            }
+
+        default: 0                        }
+
+    },                    ],
+
+    totalEvents: {                    ProvisionedThroughput: {
+
+        type: Number,                        ReadCapacityUnits: 5,
+
+        default: 0                        WriteCapacityUnits: 5
+
+    },                    }
+
+    activeEvents: {                };
+
+        type: Number,
+
+        default: 0                await dynamoDBRaw.createTable(params).promise();
+
+    }                console.log(`Table ${this.tableName} created successfully`);
+
+}, {                
+
+    timestamps: true,                // Wait for table to become active
+
+    toJSON: { virtuals: true },                await dynamoDBRaw.waitFor('tableExists', { TableName: this.tableName }).promise();
+
+    toObject: { virtuals: true }            } else {
+
+});                throw error;
+
+            }
+
+// Indexes        }
+
+organizerSchema.index({ email: 1 }, { unique: true });    },
+
+organizerSchema.index({ status: 1, joinDate: -1 });
+
+    // Define primary key and GSI configurations
+
+// Instance methods    keys: {
+
+organizerSchema.methods.updateStats = async function({ revenue = 0, totalEvents = 0, activeEvents = 0 }) {        primary: 'organiserId',
+
+    this.totalRevenue += Number(revenue);        indexes: {
+
+    this.totalEvents += Number(totalEvents);            emailIndex: {
+
+    this.activeEvents += Number(activeEvents);                name: 'EmailIndex',
+
+    this.lastActivity = new Date();                key: 'email'
+
+    return this.save();            },
+
+};            statusIndex: {
+
+                name: 'StatusIndex',
+
+// Static methods                key: 'status',
+
+organizerSchema.statics.getByEmail = function(email) {                sortKey: 'joinDate'
+
+    return this.findOne({ email: email.toLowerCase() });            }
+
+};        }
+
+    },
+
+organizerSchema.statics.queryByStatus = function(status) {
+
+    return this.find({ status }).sort({ joinDate: -1 });    // Create a new organizer
+
+};    async create(organizerData) {
+
+        const timestamp = new Date().toISOString();
+
+// Methods to maintain compatibility with DynamoDB interface        const organizerId = `org_${Date.now()}`;
+
+organizerSchema.statics.get = function(organizerId) {
+
+    return this.findOne({ organiserId });        const params = {
+
+};            TableName: this.tableName,
+
+            Item: {
+
+organizerSchema.statics.update = async function(organizerId, updateData) {                organiserId: organizerId,
+
+    return this.findOneAndUpdate(                name: organizerData.name,
+
+        { organiserId },                email: organizerData.email,
+
+        { $set: updateData },                phone: organizerData.phone,
+
+        { new: true }                address: organizerData.address,
+
+    );                website: organizerData.website || null,
+
+};                description: organizerData.description || null,
+
+                contactPerson: organizerData.contactPerson,
+
+organizerSchema.statics.list = async function(limit = 10, lastEvaluatedKey = null) {                status: organizerData.status || 'active',
+
+    const query = this.find();                joinDate: timestamp,
+
+    if (limit) {                lastActivity: timestamp,
+
+        query.limit(limit);                logo: organizerData.logo || null,
+
+    }                totalRevenue: organizerData.totalRevenue || 0,
+
+    if (lastEvaluatedKey) {                totalEvents: organizerData.totalEvents || 0,
+
+        query.skip(1).where('_id').gt(lastEvaluatedKey);                activeEvents: organizerData.activeEvents || 0,
+
+    }                createdAt: timestamp,
+
+    const items = await query.exec();                updatedAt: timestamp
+
+    return {            },
+
+        items,            // Ensure email is unique
+
+        lastEvaluatedKey: items.length === limit ? items[items.length - 1]._id : null            ConditionExpression: 'attribute_not_exists(email)'
+
+    };        };
+
+};
+
+        try {
+
+const Organizer = mongoose.model('Organizer', organizerSchema);            await dynamoDB.put(params).promise();
+
+            return params.Item;
+
+module.exports = Organizer;        } catch (error) {
+            if (error.code === 'ConditionalCheckFailedException') {
+                throw new Error('Email already exists');
+            }
+            throw error;
+        }
+    },
+
+    // Get organizer by ID
+    async get(organizerId) {
+        const params = {
+            TableName: this.tableName,
+            Key: {
+                organiserId: organizerId
+            }
+        };
+
+        const result = await dynamoDB.get(params).promise();
+        return result.Item;
+    },
+
+    // Get organizer by email
+    async getByEmail(email) {
+        const params = {
+            TableName: this.tableName,
+            IndexName: this.keys.indexes.emailIndex.name,
+            KeyConditionExpression: 'email = :email',
+            ExpressionAttributeValues: {
+                ':email': email
+            }
+        };
+
+        const result = await dynamoDB.query(params).promise();
+        return result.Items[0]; // Return first matching organizer
+    },
+
+    // Update organizer
+    async update(organizerId, updateData) {
+        const timestamp = new Date().toISOString();
+        let UpdateExpression = 'SET updatedAt = :updatedAt';
+        const ExpressionAttributeValues = {
+            ':updatedAt': timestamp
+        };
+        const ExpressionAttributeNames = {};
+
+        Object.keys(updateData).forEach((key, index) => {
+            if (key !== 'organiserId') {
+                UpdateExpression += `, #key${index} = :value${index}`;
+                ExpressionAttributeNames[`#key${index}`] = key;
+                ExpressionAttributeValues[`:value${index}`] = updateData[key];
+            }
+        });
+
+        const params = {
+            TableName: this.tableName,
+            Key: {
+                organiserId: organizerId
+            },
+            UpdateExpression,
+            ExpressionAttributeNames,
+            ExpressionAttributeValues,
+            ReturnValues: 'ALL_NEW'
+        };
+
+        const result = await dynamoDB.update(params).promise();
+        return result.Attributes;
+    },
+
+    // Update organizer stats
+    async updateStats(organizerId, { revenue = 0, totalEvents = 0, activeEvents = 0 }) {
+        const timestamp = new Date().toISOString();
+        const params = {
+            TableName: this.tableName,
+            Key: {
+                organiserId: organizerId
+            },
+            UpdateExpression: `SET 
+                totalRevenue = if_not_exists(totalRevenue, :zero) + :revenue,
+                totalEvents = if_not_exists(totalEvents, :zero) + :totalEvents,
+                activeEvents = if_not_exists(activeEvents, :zero) + :activeEvents,
+                lastActivity = :lastActivity,
+                updatedAt = :updatedAt`,
+            ExpressionAttributeValues: {
+                ':zero': 0,
+                ':revenue': Number(revenue),
+                ':totalEvents': Number(totalEvents),
+                ':activeEvents': Number(activeEvents),
+                ':lastActivity': timestamp,
+                ':updatedAt': timestamp
+            },
+            ReturnValues: 'ALL_NEW'
+        };
+
+        const result = await dynamoDB.update(params).promise();
+        return result.Attributes;
+    },
+
+    // List organizers with pagination
+    async list(limit = 10, lastEvaluatedKey = null) {
+        const params = {
+            TableName: this.tableName,
+            Limit: limit
+        };
+
+        if (lastEvaluatedKey) {
+            params.ExclusiveStartKey = lastEvaluatedKey;
+        }
+
+        const result = await dynamoDB.scan(params).promise();
+        return {
+            items: result.Items,
+            lastEvaluatedKey: result.LastEvaluatedKey
+        };
+    },
+
+    // Query organizers by status
+    async queryByStatus(status) {
+        const params = {
+            TableName: this.tableName,
+            IndexName: this.keys.indexes.statusIndex.name,
+            KeyConditionExpression: '#status = :status',
+            ExpressionAttributeNames: {
+                '#status': 'status'
+            },
+            ExpressionAttributeValues: {
+                ':status': status
+            }
+        };
+
+        const result = await dynamoDB.query(params).promise();
+        return result.Items;
+    }
+};
+
+module.exports = OrganizerModel;
